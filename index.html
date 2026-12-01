@@ -900,7 +900,7 @@ function cardHtml(t, s, idx, bloccato){
       ? `<button class="btn xs arancio" data-azione="terzo-agg" ${k}>+ 3° conduttore</button>`
       : `<button class="btn xs grigio" data-azione="terzo-rim" ${k}>✗ Togli il 3°</button>`);
     if (!fermo) az.push(`<button class="btn xs blu" data-azione="modifica-apri" ${k}>✏️ Cambia orario</button>`);
-    if (!s.inVisita && !s.orfano && (!s.aggiunto || s.annullato)) az.push(`<button class="btn xs grigio" data-azione="annulla-slot" ${k}>${s.annullato ? '↩️ Ripristina' : '🚫 Annulla questo giorno'}</button>`);
+    if (!s.inVisita && !s.orfano && !s.aggiunto) az.push(`<button class="btn xs grigio" data-azione="annulla-slot" ${k}>🚫 Annulla questo giorno</button>`);
     if (s.aggiunto){
       az.push(`<button class="btn xs arancio" data-azione="aggiunto-tipo" data-id="${esc(s.slotId)}">${s.speciale ? '📅 Rendi giorno normale' : '🎉 Rendi giorno speciale'}</button>`);
       az.push(`<button class="btn xs rosso" data-azione="speciale-rim" data-id="${esc(s.slotId)}">🗑️ Rimuovi questo giorno</button>`);
@@ -948,8 +948,10 @@ function renderCalendario(t){
     if (!sp.value || !sp.value.startsWith(pref)) sp.value = ds(v.y, v.m, 1);
   }
 
-  const slots = slotDelMese(t, v.y, v.m);
-  slotCorrenti[t] = new Map(slots.map(s => [s.key, s]));
+  const tutti = slotDelMese(t, v.y, v.m);
+  slotCorrenti[t] = new Map(tutti.map(s => [s.key, s]));
+  const slots = tutti.filter(s => !s.annullato);       // i giorni annullati sono tolti dal programma
+  const tolti = tutti.filter(s => s.annullato);
 
   let banner = '';
   if (bloccato) banner += `<div class="blocco-banner">🔒 Il programma di ${MESI[v.m]} ${v.y} è bloccato: le assegnazioni non si possono modificare. Il PDF si può generare comunque.</div>`;
@@ -976,6 +978,11 @@ function renderCalendario(t){
       <span class="${daFare ? 'da-fare' : 'fatto'}">${daFare ? `⚠️ ${daFare} turni da completare` : '✅ Tutti i turni sono assegnati'}</span>
       ${[...cont].sort((a,b) => b[1]-a[1] || confrontaNomi(nomeDi(a[0]),nomeDi(b[0]))).map(([p,n]) => `<span class="chip piccolo">${esc(nomeDi(p))}: ${n}</span>`).join('')}
     </div>` : '';
+  if (tolti.length) $('riepilogo-'+t).innerHTML += `<div class="riepilogo tolti">
+      <span style="color:#c53030;font-weight:700;margin-right:6px">🚫 Tolti dal programma:</span>
+      ${tolti.map(s => `<span class="chip piccolo">${GIORNI[giornoSett(s.data)]} ${Number(s.data.slice(8))} ore ${esc(s.ora)}${bloccato ? '' :
+        ` <button class="btn xs grigio" style="padding:2px 8px;margin-left:4px" data-azione="ripristina-slot" data-t="${t}" data-key="${esc(s.key)}" title="Rimetti questo giorno nel programma">↩️ Rimetti</button>`}</span>`).join('')}
+    </div>`;
 
   const idx = indice(t);
   const visibili = slots.filter(s => !v.filtro || gruppoFiltro(s).id === v.filtro);
@@ -1649,8 +1656,23 @@ const CLICK = {
   'filtro': el => { vista[el.dataset.t].filtro = el.dataset.gruppo || null; renderCalendario(el.dataset.t); },
   'annulla-slot': el => {
     const {t, key} = el.dataset; if (controllaBlocco(t)) return;
-    if (S[t].annullati[key]) delete S[t].annullati[key]; else S[t].annullati[key] = true;
+    const s = slotCorrenti[t].get(key); if (!s) return;
+    const nomi = personeDi(t, S[t].assegnazioni[key]).map(nomeDi);
+    const quando = `${GIORNI[giornoSett(s.data)]} ${fmtData(s.data)} ore ${s.ora}${t === 'pubblica' ? '–' + s.fine : ''} (${s.luogo || '—'})`;
+    if (!confirm(`Vuoi cancellare dal programma l'adunanza di ${quando}?`
+      + (nomi.length ? `\n\nL'assegnazione di ${nomi.join(', ')} verrà tolta.` : '')
+      + `\n\nSe serve potrai rimetterla con "↩️ Rimetti" nell'elenco dei giorni tolti.`)) return;
+    S[t].annullati[key] = true;
+    delete S[t].assegnazioni[key];
+    if (vista[t].modifica === key) vista[t].modifica = null;
+    salva(); renderCalendario(t); renderConfig(t);
+    avviso(`🚫 ${GIORNI[giornoSett(s.data)]} ${fmtData(s.data)} tolto dal programma`, 'ok');
+  },
+  'ripristina-slot': el => {
+    const {t, key} = el.dataset; if (controllaBlocco(t)) return;
+    delete S[t].annullati[key];
     salva(); renderCalendario(t);
+    avviso('↩️ Giorno rimesso nel programma: assegna il conduttore', 'ok');
   },
   'rimuovi-ass': el => { const {t, key} = el.dataset; if (controllaBlocco(t)) return; delete S[t].assegnazioni[key]; salva(); renderCalendario(t); },
   'terzo-agg': el => {
