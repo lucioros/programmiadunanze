@@ -86,6 +86,8 @@ input[type=checkbox]{width:18px;height:18px;cursor:pointer;accent-color:var(--ve
 .sel-cond.p1{border-color:#fc8181;background:#fff5f5}.sel-cond.p2{border-color:#68d391;background:#f0fff4}.sel-cond.p3{border-color:#f6ad55;background:#fffaf0;border-style:dashed}
 .avviso-inline{font-size:12px;background:#fffaf0;border-left:3px solid var(--arancio);padding:6px 8px;border-radius:6px;margin-top:6px}
 .azioni{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.form-modifica{background:#ebf8ff;border:1px solid #90cdf4;border-radius:8px;padding:10px;margin:0 0 8px}
+.form-modifica input[type=time]{width:130px}
 details summary{cursor:pointer;font-weight:600}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
 .form-grid label,.campo-lbl{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#4a5568}
@@ -322,6 +324,7 @@ function avviso(msg, tipo=''){
               assegnazioni { "AAAA-MM-GG|idSlot": {p:idPersona, ora, luogo} }
               annullati    { "AAAA-MM-GG|idSlot": true }
    pubblica:  config [{id, giorno, inizio, fine, luogo, attivo, conduttori}]
+   modifiche: { "AAAA-MM-GG|idSlot": {ora, fine, luogo} }  orario/luogo cambiati solo per quel giorno
               assegnazioni { "AAAA-MM-GG|idSlot": {p:[id1,id2(,id3)], inizio, fine, luogo} }
    bloccati:  { campo:{"AAAA-MM":true}, pubblica:{...} }
    visita:    { attiva, inizio, fine, anchePubblica }
@@ -341,7 +344,7 @@ function statoVuoto(){
         {id:'wednesday', giorno:3, ora:'09:00', luogo:'Sala del Regno', attivo:true, conduttori:[]},
         {id:'saturday',  giorno:6, ora:'10:00', luogo:'Parco Città',    attivo:true, conduttori:[]}
       ],
-      speciali: [], assegnazioni: {}, annullati: {}
+      speciali: [], assegnazioni: {}, annullati: {}, modifiche: {}
     },
     pubblica: {
       config: [
@@ -349,7 +352,7 @@ function statoVuoto(){
         {id:'thursday', giorno:4, inizio:'20:00', fine:'22:00', luogo:'Piazza Centrale', attivo:true, conduttori:[]},
         {id:'sunday',   giorno:0, inizio:'20:00', fine:'22:00', luogo:'Sala del Regno',  attivo:true, conduttori:[]}
       ],
-      assegnazioni: {}, annullati: {}
+      assegnazioni: {}, annullati: {}, modifiche: {}
     },
     bloccati: { campo:{}, pubblica:{} },
     visita: { attiva:false, inizio:'', fine:'', anchePubblica:false }
@@ -375,6 +378,7 @@ function normalizza(d){
     });
     out[t].assegnazioni = (s.assegnazioni && typeof s.assegnazioni === 'object') ? s.assegnazioni : {};
     out[t].annullati = (s.annullati && typeof s.annullati === 'object') ? s.annullati : {};
+    out[t].modifiche = (s.modifiche && typeof s.modifiche === 'object') ? s.modifiche : {};
   }
   out.campo.speciali = Array.isArray(d.campo?.speciali) ? d.campo.speciali.filter(x => x && x.id && x.data) : [];
   // Pulizia difensiva delle assegnazioni
@@ -391,7 +395,7 @@ function normalizza(d){
 
 let S = statoVuoto();
 let meta = { sha:null, rev:0, revSync:0, ultimoSync:null };
-const vista = (() => { const o = new Date(); return {campo:{y:o.getFullYear(), m:o.getMonth(), filtro:null}, pubblica:{y:o.getFullYear(), m:o.getMonth(), filtro:null}}; })();
+const vista = (() => { const o = new Date(); return {campo:{y:o.getFullYear(), m:o.getMonth(), filtro:null, modifica:null}, pubblica:{y:o.getFullYear(), m:o.getMonth(), filtro:null, modifica:null}}; })();
 const slotCorrenti = {campo:new Map(), pubblica:new Map()};
 
 /* ---------- persone ---------- */
@@ -442,7 +446,50 @@ function slotDa(t, data, slotId, c, sp, a){
     s.fine = c ? c.fine : (a?.fine || '');
     s.luogo = c ? c.luogo : (a?.luogo || '');
   }
+  // Orario/luogo standard (dalla configurazione) e variazione per questo solo giorno
+  s.std = {ora:s.ora, fine:s.fine, luogo:s.luogo};
+  const mod = S[t].modifiche[key];
+  if (mod){
+    if (mod.ora) s.ora = mod.ora;
+    if (t === 'pubblica' && mod.fine) s.fine = mod.fine;
+    if (mod.luogo) s.luogo = mod.luogo;
+    s.modificato = s.ora !== s.std.ora || s.luogo !== s.std.luogo || (t === 'pubblica' && s.fine !== s.std.fine);
+  }
   return s;
+}
+
+// Cambia orario/luogo di un solo giorno programmato (la configurazione settimanale non cambia)
+function salvaModificaSlot(t, key){
+  if (controllaBlocco(t)) return;
+  const s = slotCorrenti[t].get(key); if (!s) return;
+  const card = [...document.querySelectorAll('[data-modifica-key]')].find(x => x.dataset.modificaKey === key); if (!card) return;
+  const val = n => card.querySelector(`[data-campo-mod="${n}"]`)?.value.trim() || '';
+  const ora = val('ora'), fine = t === 'pubblica' ? val('fine') : '', luogo = normNome(val('luogo'));
+  if (!ora){ avviso("Inserisci l'orario.", 'errore'); return; }
+  if (t === 'pubblica' && fine && fine <= ora){ avviso("L'orario di fine deve essere dopo quello di inizio.", 'errore'); return; }
+  const nuovo = {ora, luogo: luogo || s.std.luogo};
+  if (t === 'pubblica') nuovo.fine = fine || s.std.fine;
+  const uguale = nuovo.ora === s.std.ora && nuovo.luogo === s.std.luogo && (t !== 'pubblica' || nuovo.fine === s.std.fine);
+  if (uguale) delete S[t].modifiche[key]; else S[t].modifiche[key] = nuovo;
+  aggiornaAssDaSlot(t, key, nuovo.ora, nuovo.fine, nuovo.luogo);
+  vista[t].modifica = null;
+  salva(); renderCalendario(t);
+  avviso(uguale ? '↩️ Orario standard ripristinato' : `🕐 ${fmtData(s.data)}: ora ${nuovo.ora}${t === 'pubblica' ? '–' + nuovo.fine : ''}, ${nuovo.luogo}`, 'ok');
+}
+function ripristinaSlot(t, key){
+  if (controllaBlocco(t)) return;
+  const s = slotCorrenti[t].get(key); if (!s) return;
+  delete S[t].modifiche[key];
+  aggiornaAssDaSlot(t, key, s.std.ora, s.std.fine, s.std.luogo);
+  vista[t].modifica = null;
+  salva(); renderCalendario(t);
+  avviso('↩️ Orario standard ripristinato', 'ok');
+}
+// Tiene allineata la copia di orario/luogo salvata dentro l'assegnazione
+function aggiornaAssDaSlot(t, key, ora, fine, luogo){
+  const a = S[t].assegnazioni[key]; if (!a) return;
+  if (t === 'campo'){ a.ora = ora; a.luogo = luogo; }
+  else { a.inizio = ora; a.fine = fine; a.luogo = luogo; }
 }
 
 function slotDelMese(t, y, m){
@@ -634,6 +681,7 @@ function rimuoviSpeciale(id){
   S.campo.speciali = S.campo.speciali.filter(x => x.id !== id);
   for (const k of Object.keys(S.campo.assegnazioni)) if (k.endsWith('|'+id)) delete S.campo.assegnazioni[k];
   for (const k of Object.keys(S.campo.annullati)) if (k.endsWith('|'+id)) delete S.campo.annullati[k];
+  for (const k of Object.keys(S.campo.modifiche)) if (k.endsWith('|'+id)) delete S.campo.modifiche[k];
   salva(); renderCalendario('campo');
 }
 
@@ -783,7 +831,7 @@ function popolaMeseAnno(t){
 function gruppoFiltro(s){
   if (s.speciale) return {id:'__speciali', label:'🎉 Giorni speciali', ord:99};
   const g = giornoSett(s.data);
-  return {id:s.slotId, label:`${GIORNI[g]} ${s.ora}`, ord:ORDINE_SETT.indexOf(g)};
+  return {id:s.slotId, label:`${GIORNI[g]} ${s.std.ora}`, ord:ORDINE_SETT.indexOf(g)};
 }
 
 function opzioni(t, s, pos, arr, idx, impegni){
@@ -822,6 +870,7 @@ function cardHtml(t, s, idx, bloccato){
   if (s.orfano) badge.push('<span class="badge grigio" title="Il giorno o l\'orario è stato cambiato o disattivato nella configurazione">Fuori configurazione</span>');
   if (s.annullato) badge.push('<span class="badge rosso">Annullato</span>');
   if (s.inVisita) badge.push('<span class="badge arancio">Visita sorvegliante</span>');
+  if (s.modificato) badge.push('<span class="badge" style="background:#3182ce" title="Orario o luogo cambiati solo per questo giorno">🕐 Orario cambiato</span>');
   const etich = t === 'campo' ? ['Conduttore'] : ['1° conduttore','2° conduttore','3° conduttore (facoltativo)'];
   const selects = arr.map((p,pos) => `<div class="pos"><label>${etich[pos]}</label>
       <select class="sel-cond ${t === 'pubblica' ? 'p'+(pos+1) : ''}" data-azione="assegna" data-t="${t}" data-key="${esc(s.key)}" data-pos="${pos}"${dis}>${opzioni(t,s,pos,arr,idx,impegni)}</select></div>`).join('');
@@ -832,14 +881,33 @@ function cardHtml(t, s, idx, bloccato){
     if (t === 'pubblica' && !fermo) az.push(arr.length < 3
       ? `<button class="btn xs arancio" data-azione="terzo-agg" ${k}>+ 3° conduttore</button>`
       : `<button class="btn xs grigio" data-azione="terzo-rim" ${k}>✗ Togli il 3°</button>`);
+    if (!fermo) az.push(`<button class="btn xs blu" data-azione="modifica-apri" ${k}>✏️ Cambia orario</button>`);
     if (!s.inVisita && !s.orfano) az.push(`<button class="btn xs grigio" data-azione="annulla-slot" ${k}>${s.annullato ? '↩️ Ripristina' : '🚫 Annulla questo giorno'}</button>`);
     if (s.speciale) az.push(`<button class="btn xs rosso" data-azione="speciale-rim" data-id="${esc(s.slotId)}">🗑️ Rimuovi giorno speciale</button>`);
     if ((s.orfano || s.inVisita) && a) az.push(`<button class="btn xs rosso" data-azione="rimuovi-ass" ${k}>🗑️ Rimuovi assegnazione</button>`);
   }
   const orario = t === 'campo' ? s.ora : `${s.ora} – ${s.fine}`;
+  const orarioStd = t === 'campo' ? s.std.ora : `${s.std.ora} – ${s.std.fine}`;
+  const nota = s.modificato ? `<div class="info" style="margin-top:-6px">di solito: ${esc(orarioStd)} · ${esc(s.std.luogo || '—')}</div>` : '';
+  let form = '';
+  if (vista[t].modifica === s.key && !bloccato && !fermo){
+    form = `<div class="form-modifica" data-modifica-key="${esc(s.key)}">
+      <div class="riga">
+        <label class="campo-lbl">${t === 'campo' ? 'Ora' : 'Inizio'}<input type="time" data-campo-mod="ora" value="${esc(s.ora)}"></label>
+        ${t === 'pubblica' ? `<label class="campo-lbl">Fine<input type="time" data-campo-mod="fine" value="${esc(s.fine)}"></label>` : ''}
+        <label class="campo-lbl" style="flex:1 1 150px">Luogo<input type="text" data-campo-mod="luogo" value="${esc(s.luogo)}"></label>
+      </div>
+      <p style="font-size:12px;color:var(--muto);margin:6px 0">Vale solo per ${GIORNI[g].toLowerCase()} ${d} ${MESI[mm].toLowerCase()}. Gli altri giorni restano come nella Configurazione.</p>
+      <div class="azioni" style="margin-top:4px">
+        <button class="btn xs verde" data-azione="modifica-salva" ${k}>💾 Salva</button>
+        ${s.modificato ? `<button class="btn xs arancio" data-azione="modifica-ripristina" ${k}>↩️ Orario standard</button>` : ''}
+        <button class="btn xs grigio" data-azione="modifica-chiudi" ${k}>Annulla</button>
+      </div>
+    </div>`;
+  }
   return `<div class="${cls}">
     <div class="card-head"><div><span class="giorno-tag g${g}">${GIORNI[g]}</span><strong>${d} ${MESI[mm]} ${yy}</strong></div><div>${badge.join(' ')}</div></div>
-    <div class="info">🕐 ${esc(orario)} &nbsp;·&nbsp; 📍 ${esc(s.luogo || '—')}</div>
+    <div class="info">🕐 <strong${s.modificato ? ' style="color:#2b6cb0"' : ''}>${esc(orario)}</strong> &nbsp;·&nbsp; 📍 ${esc(s.luogo || '—')}</div>${nota}${form}
     ${selects}${avvisi}
     ${az.length ? `<div class="azioni">${az.join('')}</div>` : ''}
   </div>`;
@@ -897,6 +965,7 @@ function renderCalendario(t){
 
 function cambiaMese(t, delta){
   const v = vista[t];
+  v.modifica = null;
   v.m += delta;
   if (v.m < 0){ v.m = 11; v.y--; } else if (v.m > 11){ v.m = 0; v.y++; }
   v.filtro = null;
@@ -1575,6 +1644,11 @@ const CLICK = {
     scriviAss(t, s, (a ? a.p : ['','']).slice(0,2)); salva(); renderCalendario(t);
   },
   'speciale-agg': () => aggiungiSpeciale(),
+  'modifica-apri': el => { const {t, key} = el.dataset; if (controllaBlocco(t)) return; vista[t].modifica = key; renderCalendario(t);
+    [...document.querySelectorAll('[data-modifica-key]')].find(x => x.dataset.modificaKey === key)?.querySelector('input')?.focus(); },
+  'modifica-chiudi': el => { vista[el.dataset.t].modifica = null; renderCalendario(el.dataset.t); },
+  'modifica-salva': el => salvaModificaSlot(el.dataset.t, el.dataset.key),
+  'modifica-ripristina': el => ripristinaSlot(el.dataset.t, el.dataset.key),
   'speciale-rim': el => rimuoviSpeciale(el.dataset.id),
   'gh-collega': () => collegaGitHub(),
   'gh-prova': () => provaGitHub(),
@@ -1664,6 +1738,7 @@ document.addEventListener('change', e => {
   if (fn) fn(el);
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.dataset?.campoMod){ e.preventDefault(); const f = e.target.closest('[data-modifica-key]'); const t = f.closest('.tab-content').id.replace('tab-',''); salvaModificaSlot(t, f.dataset.modificaKey); return; }
   if (e.key === 'Enter' && e.target.id === 'nuova-persona'){ e.preventDefault(); CLICK['aggiungi-persona'](); }
 });
 window.addEventListener('online', () => { aggiornaPill(); syncPush(); });
