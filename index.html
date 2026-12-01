@@ -179,13 +179,18 @@ a{color:var(--viola)}
       <button class="btn blu" data-azione="pdf" data-t="campo">📥 Genera PDF</button>
     </div>
     <details class="sezione" style="padding:12px 16px">
-      <summary>🎉 Aggiungi un giorno speciale (festività / evento)</summary>
+      <summary>➕ Aggiungi un giorno al programma</summary>
       <div class="riga" style="margin-top:10px">
+        <label class="campo-lbl">Tipo di giorno<select id="sp-tipo">
+          <option value="normale">📅 Giorno normale</option>
+          <option value="speciale">🎉 Giorno speciale (festività / evento)</option>
+        </select></label>
         <label class="campo-lbl">Data<input type="date" id="sp-data"></label>
         <label class="campo-lbl">Ora<input type="time" id="sp-ora" value="09:00"></label>
         <label class="campo-lbl" style="flex:1 1 200px">Luogo<input type="text" id="sp-luogo" value="Sala del Regno"></label>
-        <button class="btn arancio mod" data-azione="speciale-agg" style="align-self:flex-end">Aggiungi</button>
+        <button class="btn verde mod" data-azione="speciale-agg" style="align-self:flex-end">Aggiungi</button>
       </div>
+      <p style="font-size:12px;color:var(--muto);margin-top:8px">Il <strong>giorno normale</strong> appare nel programma e nel PDF come le altre adunanze. Il <strong>giorno speciale</strong> è evidenziato in arancione nel calendario e in rosso nel PDF, con la scritta “(Festivo)”.</p>
     </details>
     <div id="banner-campo"></div>
     <div id="filtri-campo" class="chips"></div>
@@ -320,7 +325,7 @@ function avviso(msg, tipo=''){
    ---------------------------------------------------------------------
    persone:   [{id, nome, campo, pubblica, archiviato}]
    campo:     config [{id, giorno(0-6), ora, luogo, attivo, conduttori:[idPersona]}]
-              speciali [{id, data, ora, luogo}]
+              speciali [{id, data, ora, luogo, tipo:'speciale'|'normale'}]  giorni aggiunti a mano
               assegnazioni { "AAAA-MM-GG|idSlot": {p:idPersona, ora, luogo} }
               annullati    { "AAAA-MM-GG|idSlot": true }
    pubblica:  config [{id, giorno, inizio, fine, luogo, attivo, conduttori}]
@@ -437,7 +442,7 @@ function controllaBlocco(t){
 function slotDa(t, data, slotId, c, sp, a){
   const key = `${data}|${slotId}`;
   a = a || S[t].assegnazioni[key];
-  const s = {key, data, slotId, configId: c ? c.id : null, speciale: !!sp, orfano: false};
+  const s = {key, data, slotId, configId: c ? c.id : null, aggiunto: !!sp, speciale: !!sp && sp.tipo !== 'normale', orfano: false};
   if (t === 'campo'){
     s.ora = c ? c.ora : sp ? sp.ora : (a?.ora || '');
     s.luogo = c ? c.luogo : sp ? sp.luogo : (a?.luogo || '');
@@ -664,20 +669,31 @@ function svuotaMese(t){
 
 /* ---------- giorni speciali ---------- */
 function aggiungiSpeciale(){
+  const tipo = $('sp-tipo').value === 'speciale' ? 'speciale' : 'normale';
   const data = $('sp-data').value, ora = $('sp-ora').value || '09:00';
   const luogo = normNome($('sp-luogo').value) || 'Sala del Regno';
-  if (!data){ avviso('Scegli la data del giorno speciale.', 'errore'); return; }
+  if (!data){ avviso('Scegli la data del giorno da aggiungere.', 'errore'); return; }
   if (S.bloccati.campo[data.slice(0,7)]){ avviso('Il mese di quella data è bloccato: sbloccalo prima.', 'errore'); return; }
-  if (S.campo.speciali.some(x => x.data === data && x.ora === ora)){ avviso('Esiste già un giorno speciale in quella data e ora.', 'errore'); return; }
-  S.campo.speciali.push({id:uid('s'), data, ora, luogo});
-  vista.campo.y = Number(data.slice(0,4)); vista.campo.m = Number(data.slice(5,7)) - 1; vista.campo.filtro = null;
+  const y = Number(data.slice(0,4)), m = Number(data.slice(5,7)) - 1;
+  const gia = slotDelMese('campo', y, m).find(x => x.data === data && x.ora === ora && !x.annullato);
+  if (gia){ avviso(`Il ${fmtData(data)} alle ${ora} c'è già un'adunanza in programma.`, 'errore'); return; }
+  if (inVisita(data, 'campo') && !confirm(`Il ${fmtData(data)} è nel periodo della visita del sorvegliante. Aggiungere comunque il giorno?`)) return;
+  S.campo.speciali.push({id:uid('s'), data, ora, luogo, tipo});
+  vista.campo.y = y; vista.campo.m = m; vista.campo.filtro = null;
   salva(); renderCalendario('campo');
-  avviso(`🎉 Giorno speciale aggiunto: ${fmtData(data)} ore ${ora}`, 'ok');
+  avviso(`${tipo === 'speciale' ? '🎉 Giorno speciale' : '📅 Giorno'} aggiunto: ${GIORNI[giornoSett(data)]} ${fmtData(data)} ore ${ora}`, 'ok');
+}
+function cambiaTipoAggiunto(id){
+  if (controllaBlocco('campo')) return;
+  const sp = S.campo.speciali.find(x => x.id === id); if (!sp) return;
+  sp.tipo = sp.tipo === 'normale' ? 'speciale' : 'normale';
+  salva(); renderCalendario('campo');
+  avviso(sp.tipo === 'speciale' ? '🎉 Ora è un giorno speciale' : '📅 Ora è un giorno normale', 'ok');
 }
 function rimuoviSpeciale(id){
   if (controllaBlocco('campo')) return;
   const sp = S.campo.speciali.find(x => x.id === id); if (!sp) return;
-  if (!confirm(`Rimuovere il giorno speciale del ${fmtData(sp.data)} ore ${sp.ora}?`)) return;
+  if (!confirm(`Rimuovere ${sp.tipo === 'normale' ? 'il giorno aggiunto' : 'il giorno speciale'} del ${fmtData(sp.data)} ore ${sp.ora}?`)) return;
   S.campo.speciali = S.campo.speciali.filter(x => x.id !== id);
   for (const k of Object.keys(S.campo.assegnazioni)) if (k.endsWith('|'+id)) delete S.campo.assegnazioni[k];
   for (const k of Object.keys(S.campo.annullati)) if (k.endsWith('|'+id)) delete S.campo.annullati[k];
@@ -830,6 +846,7 @@ function popolaMeseAnno(t){
 }
 function gruppoFiltro(s){
   if (s.speciale) return {id:'__speciali', label:'🎉 Giorni speciali', ord:99};
+  if (s.aggiunto) return {id:'__aggiunti', label:'➕ Giorni aggiunti', ord:98};
   const g = giornoSett(s.data);
   return {id:s.slotId, label:`${GIORNI[g]} ${s.std.ora}`, ord:ORDINE_SETT.indexOf(g)};
 }
@@ -867,6 +884,7 @@ function cardHtml(t, s, idx, bloccato){
   const cls = ['card', s.speciale && 'speciale', fermo && 'annullato', incompleto && 'incompleto'].filter(Boolean).join(' ');
   const badge = [];
   if (s.speciale) badge.push('<span class="badge arancio">🎉 Speciale</span>');
+  else if (s.aggiunto) badge.push('<span class="badge" style="background:#38a169" title="Giorno aggiunto a mano al programma">➕ Aggiunto</span>');
   if (s.orfano) badge.push('<span class="badge grigio" title="Il giorno o l\'orario è stato cambiato o disattivato nella configurazione">Fuori configurazione</span>');
   if (s.annullato) badge.push('<span class="badge rosso">Annullato</span>');
   if (s.inVisita) badge.push('<span class="badge arancio">Visita sorvegliante</span>');
@@ -882,8 +900,11 @@ function cardHtml(t, s, idx, bloccato){
       ? `<button class="btn xs arancio" data-azione="terzo-agg" ${k}>+ 3° conduttore</button>`
       : `<button class="btn xs grigio" data-azione="terzo-rim" ${k}>✗ Togli il 3°</button>`);
     if (!fermo) az.push(`<button class="btn xs blu" data-azione="modifica-apri" ${k}>✏️ Cambia orario</button>`);
-    if (!s.inVisita && !s.orfano) az.push(`<button class="btn xs grigio" data-azione="annulla-slot" ${k}>${s.annullato ? '↩️ Ripristina' : '🚫 Annulla questo giorno'}</button>`);
-    if (s.speciale) az.push(`<button class="btn xs rosso" data-azione="speciale-rim" data-id="${esc(s.slotId)}">🗑️ Rimuovi giorno speciale</button>`);
+    if (!s.inVisita && !s.orfano && (!s.aggiunto || s.annullato)) az.push(`<button class="btn xs grigio" data-azione="annulla-slot" ${k}>${s.annullato ? '↩️ Ripristina' : '🚫 Annulla questo giorno'}</button>`);
+    if (s.aggiunto){
+      az.push(`<button class="btn xs arancio" data-azione="aggiunto-tipo" data-id="${esc(s.slotId)}">${s.speciale ? '📅 Rendi giorno normale' : '🎉 Rendi giorno speciale'}</button>`);
+      az.push(`<button class="btn xs rosso" data-azione="speciale-rim" data-id="${esc(s.slotId)}">🗑️ Rimuovi questo giorno</button>`);
+    }
     if ((s.orfano || s.inVisita) && a) az.push(`<button class="btn xs rosso" data-azione="rimuovi-ass" ${k}>🗑️ Rimuovi assegnazione</button>`);
   }
   const orario = t === 'campo' ? s.ora : `${s.ora} – ${s.fine}`;
@@ -1650,6 +1671,7 @@ const CLICK = {
   'modifica-salva': el => salvaModificaSlot(el.dataset.t, el.dataset.key),
   'modifica-ripristina': el => ripristinaSlot(el.dataset.t, el.dataset.key),
   'speciale-rim': el => rimuoviSpeciale(el.dataset.id),
+  'aggiunto-tipo': el => cambiaTipoAggiunto(el.dataset.id),
   'gh-collega': () => collegaGitHub(),
   'gh-prova': () => provaGitHub(),
   'gh-scarica': async () => {
