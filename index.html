@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Gestione Turni</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#667eea">
+<link rel="icon" type="image/png" sizes="192x192" href="icona-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Turni">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 :root{
@@ -18,6 +26,7 @@ h1{color:#fff;font-size:2em;text-shadow:2px 2px 4px rgba(0,0,0,.2)}
 h2{font-size:1.3em;border-bottom:3px solid var(--viola);padding-bottom:8px;margin-bottom:14px}
 h3{font-size:1.05em;margin:14px 0 8px}
 .sync-pill{border:none;border-radius:999px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;background:#fff;color:var(--testo);box-shadow:0 4px 12px rgba(0,0,0,.15)}
+.sync-pill.installa{background:#38a169;color:#fff}
 .sync-pill.verde{color:#276749}.sync-pill.arancio{color:#9c4221}.sync-pill.rosso{color:#c53030}.sync-pill.blu{color:#2b6cb0}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
 .tab-btn{flex:1 1 auto;padding:12px 18px;border:none;border-radius:999px;background:rgba(255,255,255,.2);color:#fff;font-size:15px;font-weight:600;cursor:pointer;transition:all .2s}
@@ -115,8 +124,12 @@ a{color:var(--viola)}
 <div class="container">
   <header>
     <h1>📅 Gestione Turni</h1>
-    <button id="pill" class="sync-pill" data-azione="pill">💾</button>
+    <div class="riga">
+      <button id="btn-installa" class="sync-pill installa" data-azione="installa" hidden>📲 Installa app</button>
+      <button id="pill" class="sync-pill" data-azione="pill">💾</button>
+    </div>
   </header>
+  <div id="guida-installa" class="sezione" hidden style="background:#fff"></div>
 
   <nav class="tabs">
     <button class="tab-btn active" data-azione="tab" data-tab="config">⚙️ Configurazione</button>
@@ -254,6 +267,11 @@ a{color:var(--viola)}
         </ol>
         <p class="nota">Ogni salvataggio diventa una “versione” su GitHub: dalla cronologia puoi recuperare qualsiasi stato precedente (scarica il file <em>dati.json</em> e importalo qui sotto). Se due dispositivi modificano insieme, l'app se ne accorge e ti chiede quale versione tenere invece di sovrascrivere.</p>
       </details>
+    </div>
+
+    <div class="sezione">
+      <h2>📲 App sul dispositivo</h2>
+      <div id="stato-installazione"></div>
     </div>
 
     <div class="sezione">
@@ -1603,7 +1621,7 @@ function mostraTab(tab){
   document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === 'tab-' + tab));
   if (tab === 'campo' || tab === 'pubblica') renderCalendario(tab);
   if (tab === 'config'){ renderConfig('campo'); renderConfig('pubblica'); }
-  if (tab === 'dati') renderDati();
+  if (tab === 'dati'){ renderDati(); aggiornaInstallazione(); }
 }
 
 /* =====================================================================
@@ -1612,6 +1630,9 @@ function mostraTab(tab){
 const CLICK = {
   'tab': el => mostraTab(el.dataset.tab),
   'pill': () => mostraTab('dati'),
+  'installa': () => installaApp(),
+  'chiudi-guida': () => { $('guida-installa').hidden = true; },
+  'mostra-guida': () => mostraGuida(),
   'aggiungi-persona': () => {
     const inp = $('nuova-persona'), nome = normNome(inp.value);
     if (!nome){ inp.focus(); return; }
@@ -1796,6 +1817,89 @@ window.addEventListener('beforeunload', e => {
 });
 
 /* =====================================================================
+   INSTALLAZIONE SUL DISPOSITIVO (app installabile)
+   ===================================================================== */
+let promptInstallazione = null, risultaInstallata = false;
+const UA = navigator.userAgent;
+const isIOS = () => /iphone|ipad|ipod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = () => /android/i.test(UA);
+const appAperta = () => window.matchMedia?.('(display-mode: standalone)').matches || window.matchMedia?.('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
+const LS_INST = 'turni_v3_installata';
+const segnaInstallata = v => { risultaInstallata = v; try { v ? localStorage.setItem(LS_INST, '1') : localStorage.removeItem(LS_INST); } catch(e){} };
+try { risultaInstallata = localStorage.getItem(LS_INST) === '1'; } catch(e){}
+
+function statoInstallazione(){
+  if (appAperta()) return 'aperta';              // si sta usando l'app installata
+  if (promptInstallazione) return 'installabile';  // il browser può installarla con un tocco
+  if (risultaInstallata) return 'installata';      // già installata su questo dispositivo
+  return 'manuale';                                // si installa dal menu del browser
+}
+// Istruzioni adatte al browser che si sta usando
+function istruzioniInstallazione(){
+  if (!location.protocol.startsWith('http')) return {titolo:'Installazione non disponibile', passi:['Apri l\'app dal suo indirizzo internet (GitHub Pages), non dal file salvato sul computer.']};
+  if (/FBAN|FBAV|Instagram|WhatsApp|; wv\)/i.test(UA)) return {titolo:'Apri la pagina nel browser',
+    passi:['Questa pagina è aperta dentro un\'altra app (es. WhatsApp): da qui non si può installare.', 'Tocca il menu <strong>⋮</strong> e scegli <strong>“Apri in Chrome”</strong> (o “Apri nel browser”).', 'Poi tocca di nuovo <strong>📲 Installa app</strong>.']};
+  if (isIOS()) return {titolo:'Installa sull\'iPhone / iPad', passi:[
+    'Apri questa pagina con <strong>Safari</strong>.',
+    'Tocca il pulsante <strong>Condividi</strong> (il quadrato con la freccia verso l\'alto ⬆️).',
+    'Scorri e tocca <strong>“Aggiungi alla schermata Home”</strong>, poi <strong>Aggiungi</strong>.']};
+  if (isAndroid()){
+    if (/SamsungBrowser/i.test(UA)) return {titolo:'Installa su Android (Samsung Internet)', passi:[
+      'Tocca il menu <strong>≡</strong> in basso a destra.', 'Tocca <strong>“Aggiungi pagina a”</strong> e poi <strong>“Schermata Home”</strong>.']};
+    if (/Firefox/i.test(UA)) return {titolo:'Installa su Android (Firefox)', passi:[
+      'Tocca il menu <strong>⋮</strong>.', 'Tocca <strong>“Aggiungi alla schermata Home”</strong> (o “Installa”).']};
+    return {titolo:'Installa su Android', passi:[
+      'Tocca il menu <strong>⋮</strong> in alto a destra di Chrome.',
+      'Tocca <strong>“Installa app”</strong> oppure <strong>“Aggiungi a schermata Home”</strong> → <strong>Installa</strong>.',
+      'Se la voce non c\'è, ricarica la pagina, tocca un punto qualsiasi e aspetta qualche secondo: Chrome la propone dopo un breve utilizzo.']};
+  }
+  if (/Edg\//.test(UA)) return {titolo:'Installa sul computer (Edge)', passi:['Clicca il menu <strong>…</strong> in alto a destra.', 'Scegli <strong>App → Installa questo sito come app</strong>.']};
+  if (/Chrome\//.test(UA)) return {titolo:'Installa sul computer (Chrome)', passi:['Clicca l\'icona <strong>Installa</strong> a destra nella barra degli indirizzi (un monitor con la freccia ⬇️).', 'Oppure menu <strong>⋮ → Trasmetti, salva e condividi → Installa pagina come app</strong>.']};
+  if (/Safari/i.test(UA)) return {titolo:'Installa sul Mac (Safari)', passi:['Menu <strong>File → Aggiungi al Dock</strong>.']};
+  return {titolo:'Installazione', passi:['Questo browser non permette di installare le app web. Usa <strong>Chrome</strong> o <strong>Edge</strong> sul computer e su Android, oppure <strong>Safari</strong> su iPhone.']};
+}
+function mostraGuida(){
+  const g = istruzioniInstallazione(), el = $('guida-installa');
+  el.innerHTML = `<h2>📲 ${g.titolo}</h2><ol class="passi">${g.passi.map(x => `<li>${x}</li>`).join('')}</ol>
+    <p class="nota">L'icona “Turni” comparirà tra le app del dispositivo: da lì si apre a schermo intero, anche senza connessione.</p>
+    <button class="btn grigio" data-azione="chiudi-guida">Ho capito</button>`;
+  el.hidden = false; el.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function aggiornaInstallazione(){
+  const st = statoInstallazione();
+  $('btn-installa').hidden = !(st === 'installabile' || st === 'manuale');
+  const el = $('stato-installazione'); if (!el) return;
+  el.innerHTML = {
+    aperta: '<p class="nota">✅ Stai usando l\'app installata su questo dispositivo.</p>',
+    installabile: '<p class="nota">Puoi installare Gestione Turni su questo dispositivo: avrà la sua icona e si aprirà a schermo intero, anche senza connessione.</p><button class="btn verde" data-azione="installa">📲 Installa app</button>',
+    installata: '<p class="nota">✅ L\'app è <strong>già installata</strong> su questo dispositivo: aprila dalla sua icona “Turni”.</p><button class="btn grigio sm" data-azione="mostra-guida">Non la trovi? Vedi come installarla</button>',
+    manuale: '<p class="nota">Puoi installare Gestione Turni su questo dispositivo dal menu del browser.</p><button class="btn verde" data-azione="installa">📲 Come si installa</button>'
+  }[st];
+}
+async function controllaGiaInstallata(){
+  try {
+    if (!navigator.getInstalledRelatedApps) return;
+    const app = await navigator.getInstalledRelatedApps();
+    if (app.length){ segnaInstallata(true); aggiornaInstallazione(); }
+  } catch(e){}
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); promptInstallazione = e; segnaInstallata(false); aggiornaInstallazione(); });
+window.addEventListener('appinstalled', () => { promptInstallazione = null; segnaInstallata(true); $('guida-installa').hidden = true; aggiornaInstallazione(); avviso('✅ App installata: la trovi tra le app del dispositivo', 'ok'); });
+window.matchMedia?.('(display-mode: standalone)').addEventListener?.('change', aggiornaInstallazione);
+if (appAperta()) segnaInstallata(true);
+async function installaApp(){
+  if (promptInstallazione){
+    const p = promptInstallazione; promptInstallazione = null;
+    p.prompt();
+    try { await p.userChoice; } catch(e){}
+    aggiornaInstallazione();
+  } else mostraGuida();
+}
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker non registrato', e)));
+}
+
+/* =====================================================================
    AVVIO
    ===================================================================== */
 function caricaLocale(){
@@ -1818,6 +1922,7 @@ async function avvio(){
   caricaGh();
   caricaLocale();
   renderTutto();
+  aggiornaInstallazione(); controllaGiaInstallata();
   if (ghConfigurato()) await sincronizzaDaGitHub(false);
 }
 avvio();
