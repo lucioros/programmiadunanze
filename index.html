@@ -414,7 +414,8 @@ function normalizza(d){
   }
   out.bloccati = {campo:{...(d.bloccati?.campo || {})}, pubblica:{...(d.bloccati?.pubblica || {})}};
   out.visita = {...base.visita, ...(d.visita || {})};
-  return out;
+  out.impostazioni.abilitatiV1 = !!d.impostazioni?.abilitatiV1;
+  return riparaAbilitati(out);
 }
 
 let S = statoVuoto();
@@ -592,6 +593,25 @@ function impegniDel(data, escludiKey){
     }
   }
   return m;
+}
+// Abilita una persona in tutti i giorni (campo o pubblica)
+function abilitaInTutti(id, t){
+  for (const c of S[t].config) if (!c.conduttori.includes(id)) c.conduttori.push(id);
+}
+const abilitataInQualcheGiorno = (id, t) => S[t].config.some(c => c.conduttori.includes(id));
+// Chi è disponibile ma non è spuntato in nessun giorno non entrerebbe mai nel programma:
+// alla prima apertura di questa versione viene abilitato in tutti i giorni.
+function riparaAbilitati(d){
+  if (d.impostazioni.abilitatiV1) return d;
+  for (const p of d.persone){
+    if (p.archiviato) continue;
+    for (const t of TIPI){
+      if (p[t] && d[t].config.length && !d[t].config.some(c => c.conduttori.includes(p.id)))
+        for (const c of d[t].config) if (!c.conduttori.includes(p.id)) c.conduttori.push(p.id);
+    }
+  }
+  d.impostazioni.abilitatiV1 = true;
+  return d;
 }
 function candidati(t, s){
   const elig = new Set(personeAttive(t).map(p => p.id));
@@ -782,6 +802,9 @@ function renderPersone(){
         <option value="">Unisci con…</option>${attive.filter(x => x.id !== p.id).map(x => `<option value="${esc(x.id)}">${esc(x.nome)}</option>`).join('')}
       </select>
       <button class="btn sm rosso" data-azione="rimuovi-persona" ${a} title="Rimuovi">✗</button>
+      ${TIPI.filter(t => p[t] && S[t].config.length && !abilitataInQualcheGiorno(p.id, t)).map(t =>
+        `<div class="avviso-inline" style="flex-basis:100%;margin-top:2px">⚠️ Non è spuntato in nessun giorno ${t === 'campo' ? 'del servizio di campo' : "dell'opera pubblica"}: non verrà mai messo nel programma.
+          <button class="btn xs verde" data-azione="abilita-tutti" data-t="${t}" ${a}>Abilita in tutti i giorni</button></div>`).join('')}
     </div>`;
   }
   h += `</div>`;
@@ -877,6 +900,7 @@ function opzioni(t, s, pos, arr, idx, impegni){
   const altri = arr.filter((p,i) => i !== pos && p);
   const lista = cand.filter(p => !altri.includes(p));
   if (attuale && !lista.includes(attuale)) lista.push(attuale);
+  const extra = personeAttive(t).map(p => p.id).filter(p => !lista.includes(p) && !altri.includes(p));
   const info = lista.map(p => ({p, ultima:ultimaPrima(idx,p,gruppo,s.data), volte:quanteVolte(idx,p,gruppo,s.data)}))
     .sort((a,b) => confrontaPriorita(a.ultima,b.ultima) || confrontaNomi(nomeDi(a.p),nomeDi(b.p)));
   let h = `<option value="">— Seleziona conduttore —</option>`;
@@ -887,6 +911,11 @@ function opzioni(t, s, pos, arr, idx, impegni){
       + (occ ? ' · ⚠️ già impegnato' : '')
       + (!cand.includes(i.p) ? ' · non abilitato' : '');
     h += `<option value="${esc(i.p)}"${i.p === attuale ? ' selected' : ''}>${esc(testo)}</option>`;
+  }
+  if (extra.length){
+    h += `<optgroup label="Non spuntati per questo giorno (vedi Configurazione)">`;
+    for (const p of extra.sort((a,b) => confrontaNomi(nomeDi(a), nomeDi(b)))) h += `<option value="${esc(p)}">${esc(nomeDi(p))}</option>`;
+    h += `</optgroup>`;
   }
   return h;
 }
@@ -1643,11 +1672,15 @@ const CLICK = {
       else avviso(`${es.nome} è già nell'elenco.`, 'errore');
       return;
     }
-    S.persone.push({id:uid('p'), nome, campo:$('np-campo').checked, pubblica:$('np-pubblica').checked, archiviato:false});
+    const np = {id:uid('p'), nome, campo:$('np-campo').checked, pubblica:$('np-pubblica').checked, archiviato:false};
+    S.persone.push(np);
+    for (const t of TIPI) if (np[t]) abilitaInTutti(np.id, t);   // entra subito nel programma automatico
     inp.value = ''; salva(); renderTutto(); $('nuova-persona').focus();
+    avviso(`✅ ${nome} aggiunto e abilitato in tutti i giorni${np.campo && np.pubblica ? '' : np.campo ? ' del servizio di campo' : np.pubblica ? " dell'opera pubblica" : ''}`, 'ok');
   },
   'rimuovi-persona': el => rimuoviPersona(el.dataset.id),
-  'ripristina-persona': el => { const p = persona(el.dataset.id); if (p){ p.archiviato = false; salva(); renderTutto(); } },
+  'ripristina-persona': el => { const p = persona(el.dataset.id); if (p){ p.archiviato = false; for (const t of TIPI) if (p[t] && !abilitataInQualcheGiorno(p.id, t)) abilitaInTutti(p.id, t); salva(); renderTutto(); } },
+  'abilita-tutti': el => { const {id, t} = el.dataset; abilitaInTutti(id, t); salva(); renderPersone(); renderConfig(t); avviso(`✅ ${nomeDi(id)} abilitato in tutti i giorni`, 'ok'); },
   'cfg-aggiungi': el => {
     const t = el.dataset.t, usati = new Set(S[t].config.map(c => c.giorno));
     const g = ORDINE_SETT.find(x => !usati.has(x)) ?? 1;
@@ -1761,8 +1794,9 @@ const CHANGE = {
   'flag': el => {
     const p = persona(el.dataset.id), f = el.dataset.flag; if (!p) return;
     p[f] = el.checked;
-    if (!el.checked) S[f].config.forEach(c => c.conduttori = c.conduttori.filter(x => x !== p.id));
-    salva(); renderConfig(f);
+    if (el.checked) abilitaInTutti(p.id, f);
+    else S[f].config.forEach(c => c.conduttori = c.conduttori.filter(x => x !== p.id));
+    salva(); renderPersone(); renderConfig(f);
   },
   'unisci': el => {
     const da = el.dataset.id, a = el.value; if (!a) return;

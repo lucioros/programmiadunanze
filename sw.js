@@ -1,7 +1,7 @@
 /* Gestione Turni – service worker: permette l'installazione e l'uso senza rete.
    La pagina viene sempre presa dalla rete quando c'è (così gli aggiornamenti arrivano subito),
    e dalla copia salvata solo quando si è offline. I dati su GitHub non passano mai dalla cache. */
-const CACHE = 'turni-v4';
+const CACHE = 'turni-v5';
 const BASE = ['./', './index.html', './manifest.webmanifest', './icona-192.png', './icona-512.png', './icona-maskable-512.png', './apple-touch-icon.png', './favicon.ico', './icona-48.png', './icona-96.png', './icona-144.png', './icona-256.png'];
 
 self.addEventListener('install', e => {
